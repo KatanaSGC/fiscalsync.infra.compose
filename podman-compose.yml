@@ -1,0 +1,104 @@
+services:
+  fiscalsync-postgres:
+    image: docker.io/library/postgres:19-alpine
+    container_name: fiscalsync_postgres_19
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fiscalsync}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-fiscalsync_dba}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?POSTGRES_ADMIN_PASSWORD is required}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?APP_DB_PASSWORD is required}
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - fiscalsync_pgdata:/var/lib/postgresql
+      - ../fiscalsync.api.core/ddl:/ddl:ro,Z
+      - ./init/00-init-db.sh:/docker-entrypoint-initdb.d/00-init-db.sh:ro,Z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-fiscalsync_dba} -d ${POSTGRES_DB:-fiscalsync}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - fiscalsync_net
+
+  fiscalsync-minio:
+    image: docker.io/bitnamilegacy/minio:latest
+    container_name: fiscalsync_minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?S3_ACCESS_KEY is required}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?S3_SECRET_KEY is required}
+      MINIO_DEFAULT_BUCKETS: ${S3_BUCKET:-fiscalsync-assets}
+    ports:
+      - "127.0.0.1:${S3_HOST_PORT:-9030}:9000"
+      - "127.0.0.1:${S3_CONSOLE_PORT:-9031}:9001"
+    volumes:
+      - fiscalsync_minio_data:/bitnami/minio/data
+    networks:
+      - fiscalsync_net
+
+  fiscalsync-api-core:
+    build:
+      context: ../fiscalsync.api.core
+      dockerfile: Dockerfile
+    container_name: fiscalsync_api_core
+    restart: unless-stopped
+    depends_on:
+      fiscalsync-postgres:
+        condition: service_healthy
+      fiscalsync-minio:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ASPNETCORE_URLS: http://+:8080
+      DB_REPOSITORY_CONNECTION: "Host=fiscalsync-postgres;Port=5432;Database=${POSTGRES_DB:-fiscalsync};Username=svc_fiscalsync_user;Password=${APP_DB_PASSWORD};Pooling=true"
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?JWT_SIGNING_KEY is required}
+      JWT_ISSUER: ${JWT_ISSUER:-fiscalsync.api}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-fiscalsync.clients}
+      AES_ENCRYPTION_KEY_BASE64: ${AES_ENCRYPTION_KEY_BASE64:?AES_ENCRYPTION_KEY_BASE64 is required}
+      BOOTSTRAP_SETUP_TOKEN: ${BOOTSTRAP_SETUP_TOKEN:?BOOTSTRAP_SETUP_TOKEN is required}
+      S3_ENDPOINT: http://fiscalsync-minio:9000
+      S3_PUBLIC_ENDPOINT: http://localhost:${S3_HOST_PORT:-9030}
+      S3_BUCKET: ${S3_BUCKET:-fiscalsync-assets}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:4300,http://localhost:4301}
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-5100}:8080"
+    networks:
+      - fiscalsync_net
+
+  fiscalsync-admin-web:
+    build:
+      context: ../fiscalsync.app.platform-admin
+      dockerfile: Dockerfile
+    container_name: fiscalsync_admin_web
+    restart: unless-stopped
+    depends_on:
+      - fiscalsync-api-core
+    ports:
+      - "127.0.0.1:${ADMIN_WEB_PORT:-4300}:8080"
+    networks:
+      - fiscalsync_net
+
+  fiscalsync-partner-web:
+    build:
+      context: ../fiscalsync.app.print-shop
+      dockerfile: Dockerfile
+    container_name: fiscalsync_partner_web
+    restart: unless-stopped
+    depends_on:
+      - fiscalsync-api-core
+    ports:
+      - "127.0.0.1:${PARTNER_WEB_PORT:-4301}:8080"
+    networks:
+      - fiscalsync_net
+
+volumes:
+  fiscalsync_pgdata:
+  fiscalsync_minio_data:
+
+networks:
+  fiscalsync_net:
+    driver: bridge
