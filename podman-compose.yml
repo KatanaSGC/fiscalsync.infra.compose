@@ -96,6 +96,36 @@ services:
     networks:
       - fiscalsync_net
 
+  fiscalsync-api-client:
+    build:
+      context: ../fiscalsync.api.client
+      dockerfile: Dockerfile
+    container_name: fiscalsync_api_client
+    restart: unless-stopped
+    depends_on:
+      fiscalsync-postgres:
+        condition: service_healthy
+      fiscalsync-minio:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ASPNETCORE_URLS: http://+:8080
+      DB_REPOSITORY_CONNECTION: "Host=fiscalsync-postgres;Port=5432;Database=${POSTGRES_DB:-fiscalsync};Username=svc_fiscalsync_user;Password=${APP_DB_PASSWORD};Pooling=true"
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?JWT_SIGNING_KEY is required}
+      JWT_ISSUER: ${JWT_ISSUER:-fiscalsync.api}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-fiscalsync.clients}
+      AES_ENCRYPTION_KEY_BASE64: ${AES_ENCRYPTION_KEY_BASE64:?AES_ENCRYPTION_KEY_BASE64 is required}
+      S3_ENDPOINT: http://fiscalsync-minio:9000
+      S3_PUBLIC_ENDPOINT: http://localhost:${S3_HOST_PORT:-9030}
+      S3_BUCKET: ${S3_BUCKET:-fiscalsync-assets}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:4302}
+    ports:
+      - "127.0.0.1:${CLIENT_API_HOST_PORT:-5101}:8080"
+    networks:
+      - fiscalsync_net
+
   fiscalsync-client-web:
     build:
       context: ../fiscalsync.app.client-portal
@@ -103,7 +133,7 @@ services:
     container_name: fiscalsync_client_web
     restart: unless-stopped
     depends_on:
-      - fiscalsync-api-core
+      - fiscalsync-api-client
     ports:
       - "127.0.0.1:${CLIENT_WEB_PORT:-4302}:8080"
     networks:
