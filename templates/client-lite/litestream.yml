@@ -1,0 +1,12 @@
+# Replicación continua en tiempo real de SQLite hacia Cloudflare R2 (o MinIO S3)
+dbs:
+  - path: /data/fiscalsync.db
+    replicas:
+      - type: s3
+        bucket: ${R2_BUCKET}
+        path: backups/${CLIENT_RTN}/fiscalsync.db
+        endpoint: ${R2_ENDPOINT}
+        region: auto
+        force-path-style: true
+        sync-interval: 2s
+        retention: 720h
